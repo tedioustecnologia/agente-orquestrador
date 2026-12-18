@@ -1,3 +1,10 @@
+import {
+  DECISION_CASCADE_ENABLED,
+  DECISION_CONFIDENCE_THRESHOLD,
+  DECISION_MODEL,
+  evaluateWithSeleneMini
+} from './decision-engine.js';
+
 export type JudgeVerdictAction =
   | 'APPROVE_AND_RESPOND'
   | 'REDELEGATE'
@@ -11,6 +18,10 @@ export interface DecisionVerdict {
   reason: string;
   missing_info: string[];
   next_candidate?: string;
+  decision_model?: string;
+  rubric_score?: number;
+  confidence?: number;
+  escalated?: boolean;
 }
 
 const OLLAMA_URL = process.env.OLLAMA_URL || 'http://ollama:11434';
@@ -88,52 +99,14 @@ export async function checkScopeAgainstCatalog(params: {
   };
 }
 
-export async function evaluateSubagentReturn(params: {
+async function evaluateWithFallbackJudge(params: {
   originalQuery: string;
   rollingSummary: string;
   subagentId: string;
-  subagentStatus: string;
   subagentAnswer: string;
   remainingCandidates: string[];
+  escalatedFrom?: string;
 }): Promise<DecisionVerdict> {
-  if (params.subagentStatus === 'product_not_owned') {
-    return {
-      verdict: 'REDELEGATE',
-      score: 0.4,
-      reason: 'Cliente não possui o produto solicitado; redelegando para o Especialista Informacional apresentar o produto.',
-      missing_info: [],
-      next_candidate: 'subagent-informacional'
-    };
-  }
-
-  if (params.subagentStatus === 'out_of_scope') {
-    if (params.remainingCandidates.length > 0) {
-      return {
-        verdict: 'REDELEGATE',
-        score: 0.2,
-        reason: 'Subagente declarou fora de escopo; redelegando para o próximo candidato do catálogo.',
-        missing_info: [],
-        next_candidate: params.remainingCandidates[0]
-      };
-    }
-    return {
-      verdict: 'OUT_OF_SCOPE',
-      score: 0.0,
-      reason: 'Nenhum subagente do catálogo atende a esse assunto.',
-      missing_info: []
-    };
-  }
-
-  if (params.subagentStatus === 'error') {
-    return {
-      verdict: params.remainingCandidates.length > 0 ? 'REDELEGATE' : 'ESCALATE_OR_REDIRECT',
-      score: 0.1,
-      reason: 'Falha ou timeout no subagente.',
-      missing_info: [],
-      next_candidate: params.remainingCandidates[0]
-    };
-  }
-
   const prompt = [
     'Você é o Modelo de Decisão (Judge) de um Agente Orquestrador bancário.',
     'Avalie se a RESPOSTA DO SUBAGENTE atende fielmente à PERGUNTA ORIGINAL DO CLIENTE (incluindo abordagens consultivas de oportunidade de venda ou apresentação informacional de produto que o cliente não possui).',
@@ -169,20 +142,109 @@ export async function evaluateSubagentReturn(params: {
     const verdict: JudgeVerdictAction = allowed.includes(parsed.verdict as JudgeVerdictAction)
       ? (parsed.verdict as JudgeVerdictAction)
       : 'APPROVE_AND_RESPOND';
+    const score = typeof parsed.score === 'number' ? Number(parsed.score.toFixed(2)) : 0.85;
 
     return {
       verdict,
-      score: typeof parsed.score === 'number' ? Number(parsed.score.toFixed(2)) : 0.85,
-      reason: parsed.reason || 'Resposta validada pelo Modelo de Decisão.',
+      score,
+      confidence: score,
+      reason: parsed.reason || 'Resposta validada pelo Modelo de Decisão (fallback).',
       missing_info: Array.isArray(parsed.missing_info) ? parsed.missing_info : [],
-      next_candidate: verdict === 'REDELEGATE' ? params.remainingCandidates[0] : undefined
+      next_candidate: verdict === 'REDELEGATE' ? params.remainingCandidates[0] : undefined,
+      decision_model: params.escalatedFrom ? `${params.escalatedFrom} -> ${JUDGE_MODEL}` : JUDGE_MODEL,
+      escalated: Boolean(params.escalatedFrom)
     };
   } catch {
     return {
       verdict: 'APPROVE_AND_RESPOND',
       score: 0.8,
+      confidence: 0.8,
       reason: 'Aprovado por fallback determinístico após resposta válida do especialista.',
-      missing_info: []
+      missing_info: [],
+      decision_model: params.escalatedFrom ? `${params.escalatedFrom} -> fallback` : 'deterministic-fallback',
+      escalated: Boolean(params.escalatedFrom)
     };
   }
+}
+
+export async function evaluateSubagentReturn(params: {
+  originalQuery: string;
+  rollingSummary: string;
+  subagentId: string;
+  subagentStatus: string;
+  subagentAnswer: string;
+  remainingCandidates: string[];
+}): Promise<DecisionVerdict> {
+  if (params.subagentStatus === 'product_not_owned') {
+    return {
+      verdict: 'REDELEGATE',
+      score: 0.4,
+      confidence: 1.0,
+      reason: 'Cliente não possui o produto solicitado; redelegando para o Especialista Informacional apresentar o produto.',
+      missing_info: [],
+      next_candidate: 'subagent-informacional',
+      decision_model: 'deterministic-policy',
+      escalated: false
+    };
+  }
+
+  if (params.subagentStatus === 'out_of_scope') {
+    if (params.remainingCandidates.length > 0) {
+      return {
+        verdict: 'REDELEGATE',
+        score: 0.2,
+        confidence: 1.0,
+        reason: 'Subagente declarou fora de escopo; redelegando para o próximo candidato do catálogo.',
+        missing_info: [],
+        next_candidate: params.remainingCandidates[0],
+        decision_model: 'deterministic-policy',
+        escalated: false
+      };
+    }
+    return {
+      verdict: 'OUT_OF_SCOPE',
+      score: 0.0,
+      confidence: 1.0,
+      reason: 'Nenhum subagente do catálogo atende a esse assunto.',
+      missing_info: [],
+      decision_model: 'deterministic-policy',
+      escalated: false
+    };
+  }
+
+  if (params.subagentStatus === 'error') {
+    return {
+      verdict: params.remainingCandidates.length > 0 ? 'REDELEGATE' : 'ESCALATE_OR_REDIRECT',
+      score: 0.1,
+      confidence: 1.0,
+      reason: 'Falha ou timeout no subagente.',
+      missing_info: [],
+      next_candidate: params.remainingCandidates[0],
+      decision_model: 'deterministic-policy',
+      escalated: false
+    };
+  }
+
+  // 1. Caminho rápido: Decision Engine com Atla Selene Mini (rubrica 1-5 + confiança)
+  const primary = await evaluateWithSeleneMini({
+    originalQuery: params.originalQuery,
+    rollingSummary: params.rollingSummary,
+    subagentId: params.subagentId,
+    subagentAnswer: params.subagentAnswer,
+    remainingCandidates: params.remainingCandidates
+  });
+
+  if (primary && (!DECISION_CASCADE_ENABLED || (primary.confidence ?? 0) >= DECISION_CONFIDENCE_THRESHOLD)) {
+    return primary;
+  }
+
+  // 2. Cascata: baixa confiança ou indisponibilidade do Selene Mini -> escala para JUDGE_MODEL
+  return evaluateWithFallbackJudge({
+    originalQuery: params.originalQuery,
+    rollingSummary: params.rollingSummary,
+    subagentId: params.subagentId,
+    subagentAnswer: params.subagentAnswer,
+    remainingCandidates: params.remainingCandidates,
+    escalatedFrom: DECISION_MODEL
+  });
 }

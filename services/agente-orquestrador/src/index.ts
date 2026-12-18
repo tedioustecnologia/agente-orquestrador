@@ -8,6 +8,7 @@ import {
   AgentCard,
   listRegisteredAgents,
   searchCandidateAgents,
+  selectTopSubagents,
   syncSubagentsToVectorDb
 } from './registry.js';
 import {
@@ -25,6 +26,7 @@ const CHAT_MODEL = process.env.CHAT_MODEL || 'llama3.2:3b';
 const SUBAGENT_TIMEOUT_MS = Number(process.env.SUBAGENT_TIMEOUT_MS || 25000);
 const MAX_HOPS = Number(process.env.MAX_DELEGATION_HOPS || 2);
 const MIN_CANDIDATE_SCORE = Number(process.env.MIN_CANDIDATE_SCORE || 0.55);
+const MAX_SELECTED_SUBAGENTS = Number(process.env.MAX_SELECTED_SUBAGENTS || 3);
 
 function buildOutOfScopeReply(): string {
   const domains = listRegisteredAgents().map((a) => a.domain);
@@ -149,8 +151,11 @@ app.post('/api/chat', async (request) => {
     };
   }
 
-  // 3. Descoberta vetorial de subagentes no Qdrant usando a pergunta ORIGINAL
-  const allCandidates = await searchCandidateAgents(message, 4);
+  // 3. Descoberta vetorial de TODOS os subagentes no Qdrant usando a pergunta ORIGINAL
+  const allCandidates = await searchCandidateAgents(message);
+  // Regra de corte: seleciona no máximo os 3 primeiros subagentes ordenados por score
+  const topCandidates = selectTopSubagents(allCandidates, MAX_SELECTED_SUBAGENTS);
+  const selectedIds = new Set(topCandidates.map((c) => c.card.agent_id));
   const registeredAgents = listRegisteredAgents();
 
   // 3.1 Gate de Escopo & Oportunidade de Venda
@@ -167,13 +172,17 @@ app.post('/api/chat', async (request) => {
     );
   }
 
-  // Monta fila de candidatos priorizando recomendação explícita do Gate (ex.: violência -> Seguro de Vida)
+  // Monta fila de candidatos limitada ao máximo de MAX_SELECTED_SUBAGENTS (3 primeiros)
   const queue: AgentCard[] = [];
   if (scopeCheck.recommended_agent_id) {
     const recCard = registeredAgents.find((a) => a.agent_id === scopeCheck.recommended_agent_id);
-    if (recCard) queue.push(recCard);
+    if (recCard) {
+      queue.push(recCard);
+      selectedIds.add(recCard.agent_id);
+    }
   }
-  for (const c of allCandidates) {
+  for (const c of topCandidates) {
+    if (queue.length >= MAX_SELECTED_SUBAGENTS) break;
     if (
       (c.score >= MIN_CANDIDATE_SCORE || scopeCheck.is_sales_opportunity) &&
       !queue.some((q) => q.agent_id === c.card.agent_id)
@@ -182,51 +191,9 @@ app.post('/api/chat', async (request) => {
     }
   }
 
-  if (!scopeCheck.in_scope || queue.length === 0) {
-    const outReply = buildOutOfScopeReply();
-    session.recent_turns.push(
-      { role: 'user', content: guardIn.sanitizedForLog, timestamp: new Date().toISOString() },
-      { role: 'assistant', content: outReply, timestamp: new Date().toISOString() }
-    );
-    await saveSession(session);
-    return {
-      session_id: sessionId,
-      reply: outReply,
-      trace: {
-        correlation_id: correlationId,
-        session_id: sessionId,
-        guardrail_in: { allowed: true, flags: guardIn.flags },
-        guardrail_out: { sanitized: false, flags: [] },
-        instantiated_skill: turnSkill
-          ? { id: turnSkill.id, title: turnSkill.title, reason: turnSkill.reason }
-          : null,
-        candidates: allCandidates.map((c) => ({
-          agent_id: c.card.agent_id,
-          name: c.card.name,
-          domain: c.card.domain,
-          score: c.score
-        })),
-        hops: [
-          {
-            hop: 0,
-            agent_id: 'scope-gate',
-            status: 'out_of_scope',
-            latency_ms: Date.now() - startedAt,
-            verdict: {
-              verdict: 'OUT_OF_SCOPE',
-              score: allCandidates[0]?.score ?? 0,
-              reason: !scopeCheck.in_scope
-                ? scopeCheck.reason
-                : `Nenhum candidato atingiu o score mínimo (${MIN_CANDIDATE_SCORE}).`,
-              missing_info: []
-            }
-          }
-        ],
-        final_verdict: 'OUT_OF_SCOPE',
-        total_latency_ms: Date.now() - startedAt,
-        memory_turns_count: session.recent_turns.length
-      }
-    };
+  // Se o Scope Gate indicar fora de escopo, esvazia a fila dos Top 3 para acionar o fallback do subagent-informacional (RAG ou recusa educada)
+  if (!scopeCheck.in_scope) {
+    queue.length = 0;
   }
 
   // 4. Loop de delegação + Modelo de Decisão (suporta handoff dinâmico product_not_owned -> subagent-informacional)
@@ -348,6 +315,90 @@ app.post('/api/chat', async (request) => {
     }
   }
 
+  // 4.1 Regra de Fallback: caso nenhum dos Top 3 saiba responder, aciona subagent-informacional (RAG ou recusa educada)
+  const infoAlreadyCalled = hops.some((h) => h.agent_id === 'subagent-informacional');
+  if (finalVerdict !== 'APPROVE_AND_RESPOND' && !infoAlreadyCalled) {
+    const infoCard = registeredAgents.find((a) => a.agent_id === 'subagent-informacional');
+    if (infoCard) {
+      const fbStart = Date.now();
+      let fbStatus = 'error';
+      let fbAnswer = buildOutOfScopeReply();
+
+      try {
+        const res = await fetch(`${infoCard.endpoint}/a2a/execute`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            correlation_id: correlationId,
+            session_id: sessionId,
+            original_query: message,
+            resolved_context: dynamicContext,
+            entities: { ...session.entities, fallback_mode: 'rag_or_polite_unknown' },
+            timeout_ms: SUBAGENT_TIMEOUT_MS
+          }),
+          signal: AbortSignal.timeout(SUBAGENT_TIMEOUT_MS)
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { status: string; answer: string };
+          fbStatus = data.status;
+          fbAnswer = data.answer;
+        }
+      } catch {
+        fbStatus = 'error';
+        fbAnswer = buildOutOfScopeReply();
+      }
+
+      if (fbStatus === 'answered') {
+        const fbVerdict = await evaluateSubagentReturn({
+          originalQuery: message,
+          rollingSummary: dynamicContext,
+          subagentId: infoCard.agent_id,
+          subagentStatus: fbStatus,
+          subagentAnswer: fbAnswer,
+          remainingCandidates: []
+        });
+
+        hops.push({
+          hop: hops.length + 1,
+          agent_id: infoCard.agent_id,
+          status: fbStatus,
+          latency_ms: Date.now() - fbStart,
+          verdict: fbVerdict
+        });
+
+        finalVerdict = fbVerdict.verdict;
+        if (fbVerdict.verdict === 'APPROVE_AND_RESPOND') {
+          finalReply = await applyConciergeTone({
+            originalQuery: message,
+            specialistAnswer: fbAnswer,
+            turnSkillInstructions: turnSkill?.instructions || null
+          });
+          session.active_subagent = infoCard.agent_id;
+        } else {
+          finalReply = fbAnswer;
+        }
+      } else {
+        hops.push({
+          hop: hops.length + 1,
+          agent_id: infoCard.agent_id,
+          status: fbStatus,
+          latency_ms: Date.now() - fbStart,
+          verdict: {
+            verdict: 'OUT_OF_SCOPE',
+            score: 0,
+            confidence: 1,
+            reason: 'Fallback informacional: sem base no RAG; devolvida resposta educada de fora de escopo.',
+            missing_info: [],
+            decision_model: 'rag-fallback-policy',
+            escalated: false
+          }
+        });
+        finalVerdict = 'OUT_OF_SCOPE';
+        finalReply = fbAnswer;
+      }
+    }
+  }
+
   // 5. Guardrail de saída
   const guardOut = sanitizeOutputGuardrail(finalReply);
 
@@ -369,11 +420,13 @@ app.post('/api/chat', async (request) => {
       instantiated_skill: turnSkill
         ? { id: turnSkill.id, title: turnSkill.title, reason: turnSkill.reason }
         : null,
-      candidates: allCandidates.map((c) => ({
+      candidates: allCandidates.map((c, idx) => ({
         agent_id: c.card.agent_id,
         name: c.card.name,
         domain: c.card.domain,
-        score: c.score
+        score: c.score,
+        rank: idx + 1,
+        selected: idx < MAX_SELECTED_SUBAGENTS
       })),
       hops,
       final_verdict: finalVerdict,
@@ -383,11 +436,30 @@ app.post('/api/chat', async (request) => {
   };
 });
 
+async function syncWithRetry(maxAttempts = 12, delayMs = 3000) {
+  const expectedCount = (process.env.SUBAGENT_URLS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean).length;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const synced = await syncSubagentsToVectorDb();
+      if (expectedCount === 0 || synced.length >= expectedCount) {
+        app.log.info(`Catálogo sincronizado: ${synced.length}/${expectedCount} subagentes registrados.`);
+        return;
+      }
+      app.log.warn(`Sync parcial (${synced.length}/${expectedCount}) na tentativa ${attempt}/${maxAttempts}; tentando novamente em ${delayMs}ms...`);
+    } catch (err) {
+      app.log.error({ err }, `Erro ao sincronizar catálogo (tentativa ${attempt}/${maxAttempts}).`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+}
+
 async function bootstrap() {
   await app.listen({ port: PORT, host: '0.0.0.0' });
-  setTimeout(() => {
-    syncSubagentsToVectorDb().catch((err) => app.log.error(err));
-  }, 2000);
+  void syncWithRetry();
 }
 
 bootstrap();

@@ -97,13 +97,24 @@ export function listRegisteredAgents(): AgentCard[] {
   return Array.from(cardsMap.values());
 }
 
+export function selectTopSubagents(
+  candidates: CandidateMatch[],
+  maxSelected = 3
+): CandidateMatch[] {
+  return [...candidates]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, Math.max(1, maxSelected));
+}
+
 export async function searchCandidateAgents(
   originalQuery: string,
-  topK = 3
+  topK?: number
 ): Promise<CandidateMatch[]> {
   if (cardsMap.size === 0) {
     await syncSubagentsToVectorDb();
   }
+
+  const effectiveLimit = topK ?? Math.max(cardsMap.size, 20);
 
   try {
     const queryVector = await embedText(originalQuery);
@@ -112,7 +123,7 @@ export async function searchCandidateAgents(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         vector: queryVector,
-        limit: topK,
+        limit: effectiveLimit,
         with_payload: true
       }),
       signal: AbortSignal.timeout(10000)
@@ -123,10 +134,12 @@ export async function searchCandidateAgents(
       result: Array<{ score: number; payload: AgentCard }>;
     };
 
-    return data.result.map((item) => ({
-      card: item.payload,
-      score: Number(item.score.toFixed(4))
-    }));
+    return data.result
+      .map((item) => ({
+        card: item.payload,
+        score: Number(item.score.toFixed(4))
+      }))
+      .sort((a, b) => b.score - a.score);
   } catch {
     // Fallback lexical simples se embeddings estiverem indisponíveis
     const lower = originalQuery.toLowerCase();
@@ -134,6 +147,6 @@ export async function searchCandidateAgents(
       const hay = `${card.name} ${card.domain} ${card.description} ${card.when_to_call.join(' ')}`.toLowerCase();
       const hits = lower.split(/\s+/).filter((w) => w.length > 3 && hay.includes(w)).length;
       return { card, score: Math.min(0.95, 0.3 + hits * 0.15) };
-    }).sort((a, b) => b.score - a.score).slice(0, topK);
+    }).sort((a, b) => b.score - a.score).slice(0, effectiveLimit);
   }
 }

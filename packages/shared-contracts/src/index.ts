@@ -43,6 +43,10 @@ export interface DecisionVerdict {
   reason: string;
   missing_info: string[];
   next_candidate?: string;
+  decision_model?: string;
+  rubric_score?: number;
+  confidence?: number;
+  escalated?: boolean;
 }
 
 export interface TurnRecord {
@@ -64,6 +68,8 @@ export interface CandidateMatch {
   name: string;
   domain: string;
   score: number;
+  rank?: number;
+  selected?: boolean;
 }
 
 export interface DelegationHopTrace {

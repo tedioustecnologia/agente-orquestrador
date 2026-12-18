@@ -88,11 +88,11 @@ flowchart LR
 | `ao-agente-orquestrador` | Node.js 22 + TS + Fastify | `3000` | Guardrails In/Out, memória Redis, JIT Skill Loader, busca no Qdrant, Scope Gate, delegação e Judge[^orchestrator-src]. |
 | `ao-redis-cache` | `redis:7-alpine` | `6379` | Memória de curto prazo por `session_id` com TTL configurável (`SESSION_TTL_SECONDS=1800`)[^compose]. |
 | `ao-qdrant-vectordb` | `qdrant/qdrant:latest` | `6333` | Armazenamento vetorial dos `AgentCard`s na coleção `agent_cards`[^compose]. |
-| `ao-ollama` / `ao-ollama-init` | `ollama/ollama:latest` | `11435` | Modelos locais (`llama3.2:3b` para chat/judge e `nomic-embed-text` para embeddings), baixados automaticamente no boot[^compose]. |
+| `ao-ollama` / `ao-ollama-init` | `ollama/ollama:latest` | `11435` | Modelos locais (`llama3.2:3b` para chat/fallback, `atla/selene-mini` para decisão/rubrica 1–5 e `nomic-embed-text` para embeddings), baixados automaticamente no boot[^compose]. |
 | `ao-subagent-saldo` | Node.js 22 + TS + Fastify | `3001` | Especialista em conta corrente, saldo, extrato e Pix/TED. |
 | `ao-subagent-cartoes` | Node.js 22 + TS + Fastify | `3002` | Especialista em cartão de crédito/débito com checagem de posse na carteira. |
 | `ao-subagent-seguro-vida` | Node.js 22 + TS + Fastify | `3003` | Especialista em seguro de vida e proteção pessoal/familiar consultiva. |
-| `ao-subagent-informacional` | Node.js 22 + TS + Fastify | `3004` | Especialista em dúvidas gerais de produtos e apresentação consultiva de produtos não possuídos. |
+| `ao-subagent-informacional` | Node.js 22 + TS + Fastify | `3004` | Especialista com base RAG de produtos/serviços, apresentação consultiva e fallback educado quando nenhum dos Top 3 souber responder. |
 
 ---
 
@@ -205,9 +205,9 @@ sequenceDiagram
 1. **Guardrail de Entrada (`guardrails.ts`):** bloqueia padrões de *prompt injection* e mascara dados sensíveis (CPF e números de cartão) antes de qualquer chamada a LLM.
 2. **Memória de Curto Prazo (`memory.ts`):** lê `SessionState` do Redis (`session:<session_id>`), mantendo os últimos turnos, resumo rolante e entidades coletadas.
 3. **Instanciação de Skill Efêmera (`skills.ts`):** lê o índice leve `skills/index.json` e carrega o arquivo Markdown da skill correspondente apenas para aquela rodada (`skill-cliente-irritado`, `skill-confirmacao-acao-sensivel`, `skill-oportunidade-venda` ou `skill-desambiguacao`), descartando-a ao finalizar o turno.
-4. **Descoberta Semântica (`registry.ts`):** consulta o Qdrant usando **sempre a pergunta original** do cliente para evitar *intent drift*.
+4. **Descoberta Semântica + Regra Top 3 (`registry.ts`):** consulta **todos** os subagentes no Qdrant usando **sempre a pergunta original** (evitando *intent drift*), exibe todos no trace/Inspector com `rank` e `selected`, e recorta **no máximo os 3 primeiros** (`MAX_SELECTED_SUBAGENTS=3`) para a fila de delegação.
 5. **Scope Gate (`judge.ts`):** valida `MIN_CANDIDATE_SCORE` e executa `checkScopeAgainstCatalog` para barrar assuntos sem especialista antes de gastar chamadas em subagentes.
-6. **Delegação + Judge (`index.ts` e `judge.ts`):** envia `DelegationRequest` ao candidato Top-1; trata `product_not_owned` (handoff automático para `subagent-informacional`) e submete o retorno ao Judge (`evaluateSubagentReturn`), permitindo redelegação controlada até `MAX_DELEGATION_HOPS=2`.
+6. **Delegação + Decision Engine em Cascata (`decision-engine.ts` e `judge.ts`):** envia `DelegationRequest` aos candidatos do Top 3; trata `product_not_owned` (handoff automático para `subagent-informacional`) e avalia o retorno com **`atla/selene-mini`** (rubrica `1–5` + confiança). Se `confidence >= DECISION_CONFIDENCE_THRESHOLD` (`0.80`), decide direto; abaixo do corte ou em timeout, escala em cascata para `JUDGE_MODEL` (`escalated: true`). Caso nenhum dos Top 3 saiba responder, aciona automaticamente o **`subagent-informacional`** em modo fallback para responder via **RAG** ou recusar educadamente (`OUT_OF_SCOPE`).
 7. **Tom de Atendimento + Guardrail de Saída:** `applyConciergeTone` formata a resposta com a skill da rodada e `sanitizeOutputGuardrail` impede vazamento de nomes internos de subagentes ou detalhes técnicos.
 
 ---
@@ -384,6 +384,11 @@ agente-orquestrador/
 | `SUBAGENT_TIMEOUT_MS` | `25000` | Timeout máximo de espera por resposta de um subagente. |
 | `MAX_DELEGATION_HOPS` | `2` | Limite de saltos de delegação por rodada para proteger latência. |
 | `MIN_CANDIDATE_SCORE` | `0.55` | Corte mínimo de similaridade vetorial no Qdrant. |
+| `MAX_SELECTED_SUBAGENTS` | `3` | Limite máximo de subagentes selecionados para delegação (mantendo todos visíveis no trace). |
+| `DECISION_MODEL` | `atla/selene-mini` | Modelo especializado de avaliação (SLMJ) com rubrica 1–5. |
+| `DECISION_CONFIDENCE_THRESHOLD` | `0.80` | Limiar mínimo de confiança para aceitar decisão direta sem escalar na cascata. |
+| `DECISION_CASCADE_ENABLED` | `true` | Habilita escalação automática para `JUDGE_MODEL` em baixa confiança ou timeout. |
+| `DECISION_TIMEOUT_MS` | `45000` | Timeout do Decision Engine primário antes de acionar o fallback da cascata. |
 | `SUBAGENT_URLS` | Lista das 4 URLs internas | Endpoints dos subagentes descobertos no boot do orquestrador. |
 
 ---

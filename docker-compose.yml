@@ -23,6 +23,7 @@ services:
     environment:
       CHAT_MODEL: ${CHAT_MODEL:-llama3.2:3b}
       JUDGE_MODEL: ${JUDGE_MODEL:-llama3.2:3b}
+      DECISION_MODEL: ${DECISION_MODEL:-atla/selene-mini}
       EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
     entrypoint: ["/bin/sh", "-c"]
     command:
@@ -32,6 +33,10 @@ services:
         if [ "$$JUDGE_MODEL" != "$$CHAT_MODEL" ]; then
           echo "Baixando modelo de decisao: $$JUDGE_MODEL"
           curl -fsS http://ollama:11434/api/pull -d "{\"name\":\"$$JUDGE_MODEL\",\"stream\":false}"
+        fi
+        if [ "$$DECISION_MODEL" != "$$CHAT_MODEL" ] && [ "$$DECISION_MODEL" != "$$JUDGE_MODEL" ]; then
+          echo "Baixando modelo de decisao (SLMJ): $$DECISION_MODEL"
+          curl -fsS http://ollama:11434/api/pull -d "{\"name\":\"$$DECISION_MODEL\",\"stream\":false}"
         fi
         echo "Baixando modelo de embeddings: $$EMBED_MODEL"
         curl -fsS http://ollama:11434/api/pull -d "{\"name\":\"$$EMBED_MODEL\",\"stream\":false}"
@@ -171,11 +176,16 @@ services:
       OLLAMA_URL: http://ollama:11434
       CHAT_MODEL: ${CHAT_MODEL:-llama3.2:3b}
       JUDGE_MODEL: ${JUDGE_MODEL:-llama3.2:3b}
+      DECISION_MODEL: ${DECISION_MODEL:-atla/selene-mini}
       EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
       SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-1800}
       SUBAGENT_TIMEOUT_MS: ${SUBAGENT_TIMEOUT_MS:-25000}
       MAX_DELEGATION_HOPS: ${MAX_DELEGATION_HOPS:-2}
       MIN_CANDIDATE_SCORE: ${MIN_CANDIDATE_SCORE:-0.55}
+      MAX_SELECTED_SUBAGENTS: ${MAX_SELECTED_SUBAGENTS:-3}
+      DECISION_CONFIDENCE_THRESHOLD: ${DECISION_CONFIDENCE_THRESHOLD:-0.80}
+      DECISION_CASCADE_ENABLED: ${DECISION_CASCADE_ENABLED:-true}
+      DECISION_TIMEOUT_MS: ${DECISION_TIMEOUT_MS:-45000}
       SUBAGENT_URLS: http://subagent-saldo:3001,http://subagent-cartoes:3002,http://subagent-seguro-vida:3003,http://subagent-informacional:3004
     depends_on:
       redis-cache:

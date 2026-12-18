@@ -9,13 +9,13 @@ interface ChatTrace {
   guardrail_in: { allowed: boolean; flags: string[] };
   guardrail_out: { sanitized: boolean; flags: string[] };
   instantiated_skill: { id: string; title: string; reason: string } | null;
-  candidates: Array<{ agent_id: string; name: string; domain: string; score: number }>;
+  candidates: Array<{ agent_id: string; name: string; domain: string; score: number; rank?: number; selected?: boolean }>;
   hops: Array<{
     hop: number;
     agent_id: string;
     status: string;
     latency_ms: number;
-    verdict: { verdict: string; score: number; reason: string };
+    verdict: { verdict: string; score: number; reason: string; decision_model?: string; rubric_score?: number; confidence?: number; escalated?: boolean };
   }>;
   final_verdict: string;
   total_latency_ms: number;
@@ -102,10 +102,10 @@ interface ChatMessage {
           </div>
 
           <div class="card">
-            <h3>Candidatos no Catálogo Vetorial (Qdrant)</h3>
+            <h3>Candidatos no Catálogo Vetorial (Todos encontrados • Regra Top 3)</h3>
             <ul>
               <li *ngFor="let c of lastTrace.candidates">
-                <strong>{{ c.name }}</strong> (<code>{{ c.agent_id }}</code>) — score {{ c.score }}
+                #{{ c.rank ?? '-' }} <strong>{{ c.name }}</strong> (<code>{{ c.agent_id }}</code>) — score {{ c.score }} <span [style.color]="c.selected ? '#15803d' : '#64748b'">[{{ c.selected ? 'Top 3' : 'fora do corte' }}]</span>
               </li>
             </ul>
           </div>
@@ -114,7 +114,8 @@ interface ChatMessage {
             <h3>Saltos de Delegação &amp; Modelo de Decisão</h3>
             <div *ngFor="let h of lastTrace.hops" class="hop">
               <strong>Hop {{ h.hop }}: {{ h.agent_id }}</strong> ({{ h.status }}, {{ h.latency_ms }} ms)<br>
-              Veredito: <code>{{ h.verdict.verdict }}</code> (score {{ h.verdict.score }})<br>
+              Veredito: <code>{{ h.verdict.verdict }}</code> (score {{ h.verdict.score }}<span *ngIf="h.verdict.rubric_score"> • rubrica {{ h.verdict.rubric_score }}/5</span>)<br>
+              <span *ngIf="h.verdict.decision_model">Decisor: <code>{{ h.verdict.decision_model }}</code> • conf {{ (h.verdict.confidence ?? h.verdict.score) * 100 | number:'1.0-0' }}% • {{ h.verdict.escalated ? 'escalado (cascata)' : 'direto' }}</span><br *ngIf="h.verdict.decision_model">
               <small>{{ h.verdict.reason }}</small>
             </div>
           </div>

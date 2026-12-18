@@ -13,11 +13,11 @@ flowchart LR
 ## Principais Capacidades
 
 - **Memória de curto prazo** isolada por sessão (`redis-cache`, TTL 30 min)
-- **Base vetorial** para descoberta dinâmica de subagentes via `AgentCard` (`qdrant-vectordb`)
+- **Base vetorial + Regra Top 3** para descoberta dinâmica via `AgentCard` (`qdrant-vectordb`): exibe todos os candidatos encontrados e limita a delegação aos 3 primeiros (`MAX_SELECTED_SUBAGENTS=3`)
 - **Guardrails** de entrada (anti-prompt injection + mascaramento PII) e saída
 - **Skills efêmeras por rodada** (instanciadas sob demanda e descartadas ao fim do turno)
-- **Scope Gate + Modelo de Decisão (Judge)** via **Ollama local**, com tratamento de perguntas fora de escopo (`OUT_OF_SCOPE`) e redelegação controlada (`max_hops = 2`)
-- **4 Subagentes especialistas isolados:** `subagent-saldo`, `subagent-cartoes`, `subagent-seguro-vida` e `subagent-informacional` (incluindo handoff automático `product_not_owned` e abordagem consultiva de oportunidade de venda)
+- **Decision Engine em cascata (`atla/selene-mini` -> `JUDGE_MODEL`)** via **Ollama local**, com rubrica `1–5`, confiança calibrada e escalação automática
+- **4 Subagentes especialistas isolados:** `subagent-saldo`, `subagent-cartoes`, `subagent-seguro-vida` e `subagent-informacional` (com base **RAG**, handoff automático `product_not_owned`, oportunidade de venda e fallback educado quando nenhum dos Top 3 souber responder)
 - **Frontend Angular 19** (`chat-web`) com painel **Inspector** em tempo real
 
 ## Documentação Técnica
