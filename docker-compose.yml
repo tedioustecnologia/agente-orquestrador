@@ -1,0 +1,222 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ao-ollama
+    ports:
+      - "${OLLAMA_HOST_PORT:-11435}:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    networks:
+      - ao-net
+
+  ollama-init:
+    image: curlimages/curl:8.10.1
+    container_name: ao-ollama-init
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      CHAT_MODEL: ${CHAT_MODEL:-llama3.2:3b}
+      JUDGE_MODEL: ${JUDGE_MODEL:-llama3.2:3b}
+      EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "Baixando modelo de chat: $$CHAT_MODEL"
+        curl -fsS http://ollama:11434/api/pull -d "{\"name\":\"$$CHAT_MODEL\",\"stream\":false}"
+        if [ "$$JUDGE_MODEL" != "$$CHAT_MODEL" ]; then
+          echo "Baixando modelo de decisao: $$JUDGE_MODEL"
+          curl -fsS http://ollama:11434/api/pull -d "{\"name\":\"$$JUDGE_MODEL\",\"stream\":false}"
+        fi
+        echo "Baixando modelo de embeddings: $$EMBED_MODEL"
+        curl -fsS http://ollama:11434/api/pull -d "{\"name\":\"$$EMBED_MODEL\",\"stream\":false}"
+        echo "Modelos prontos."
+    restart: "no"
+    networks:
+      - ao-net
+
+  redis-cache:
+    image: redis:7-alpine
+    container_name: ao-redis-cache
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - ao-net
+
+  qdrant-vectordb:
+    image: qdrant/qdrant:latest
+    container_name: ao-qdrant-vectordb
+    ports:
+      - "6333:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333 && echo -e \"GET /readyz HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && grep -q 200 <&3'"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - ao-net
+
+  subagent-saldo:
+    build:
+      context: .
+      dockerfile: services/subagent-saldo/Dockerfile
+    container_name: ao-subagent-saldo
+    ports:
+      - "3001:3001"
+    environment:
+      PORT: "3001"
+      OLLAMA_URL: http://ollama:11434
+      CHAT_MODEL: ${CHAT_MODEL:-llama3.2:3b}
+    depends_on:
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - ao-net
+
+  subagent-cartoes:
+    build:
+      context: .
+      dockerfile: services/subagent-cartoes/Dockerfile
+    container_name: ao-subagent-cartoes
+    ports:
+      - "3002:3002"
+    environment:
+      PORT: "3002"
+      OLLAMA_URL: http://ollama:11434
+      CHAT_MODEL: ${CHAT_MODEL:-llama3.2:3b}
+    depends_on:
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3002/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - ao-net
+
+  subagent-seguro-vida:
+    build:
+      context: .
+      dockerfile: services/subagent-seguro-vida/Dockerfile
+    container_name: ao-subagent-seguro-vida
+    ports:
+      - "3003:3003"
+    environment:
+      PORT: "3003"
+      OLLAMA_URL: http://ollama:11434
+      CHAT_MODEL: ${CHAT_MODEL:-llama3.2:3b}
+    depends_on:
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3003/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - ao-net
+
+  subagent-informacional:
+    build:
+      context: .
+      dockerfile: services/subagent-informacional/Dockerfile
+    container_name: ao-subagent-informacional
+    ports:
+      - "3004:3004"
+    environment:
+      PORT: "3004"
+      OLLAMA_URL: http://ollama:11434
+      CHAT_MODEL: ${CHAT_MODEL:-llama3.2:3b}
+    depends_on:
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3004/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - ao-net
+
+  agente-orquestrador:
+    build:
+      context: .
+      dockerfile: services/agente-orquestrador/Dockerfile
+    container_name: ao-agente-orquestrador
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      REDIS_URL: redis://redis-cache:6379
+      QDRANT_URL: http://qdrant-vectordb:6333
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-agent_cards}
+      OLLAMA_URL: http://ollama:11434
+      CHAT_MODEL: ${CHAT_MODEL:-llama3.2:3b}
+      JUDGE_MODEL: ${JUDGE_MODEL:-llama3.2:3b}
+      EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
+      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-1800}
+      SUBAGENT_TIMEOUT_MS: ${SUBAGENT_TIMEOUT_MS:-25000}
+      MAX_DELEGATION_HOPS: ${MAX_DELEGATION_HOPS:-2}
+      MIN_CANDIDATE_SCORE: ${MIN_CANDIDATE_SCORE:-0.55}
+      SUBAGENT_URLS: http://subagent-saldo:3001,http://subagent-cartoes:3002,http://subagent-seguro-vida:3003,http://subagent-informacional:3004
+    depends_on:
+      redis-cache:
+        condition: service_healthy
+      qdrant-vectordb:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
+      subagent-saldo:
+        condition: service_healthy
+      subagent-cartoes:
+        condition: service_healthy
+      subagent-seguro-vida:
+        condition: service_healthy
+      subagent-informacional:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - ao-net
+
+  chat-web:
+    build:
+      context: apps/chat-web
+      dockerfile: Dockerfile
+    container_name: ao-chat-web
+    ports:
+      - "4200:80"
+    depends_on:
+      agente-orquestrador:
+        condition: service_healthy
+    networks:
+      - ao-net
+
+networks:
+  ao-net:
+    driver: bridge
+
+volumes:
+  ollama_data:
+  qdrant_data:

@@ -1,0 +1,19 @@
+{
+  "agent_id": "subagent-cartoes",
+  "name": "Especialista em Cartões (Crédito e Débito)",
+  "domain": "Cartão de Crédito e Débito",
+  "endpoint": "http://subagent-cartoes:3002",
+  "description": "Responde consultas e solicitações sobre cartão de crédito e cartão de débito: limite disponível, fatura aberta, vencimento, compras no cartão, contestação, segunda via e bloqueio/desbloqueio.",
+  "when_to_call": [
+    "Fatura do cartão de crédito, valor atual e data de vencimento",
+    "Limite disponível ou total do cartão de crédito",
+    "Bloqueio, desbloqueio, perda, roubo ou segunda via de cartão de crédito ou débito",
+    "Contestação de compra não reconhecida no cartão"
+  ],
+  "when_not_to_call": [
+    "Saldo em conta corrente ou extrato de Pix/TED",
+    "Seguro de vida, apólice, coberturas ou beneficiários"
+  ],
+  "timeout_ms": 25000,
+  "risk_level": "high"
+}

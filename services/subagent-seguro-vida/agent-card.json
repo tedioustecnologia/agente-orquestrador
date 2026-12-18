@@ -1,0 +1,18 @@
+{
+  "agent_id": "subagent-seguro-vida",
+  "name": "Especialista em Seguro de Vida",
+  "domain": "Seguro de Vida e Proteção Pessoal",
+  "endpoint": "http://subagent-seguro-vida:3003",
+  "description": "Responde consultas sobre apólice de seguro de vida, coberturas contratadas, beneficiários, sinistro e identifica oportunidades consultivas de proteção pessoal e familiar (ex.: preocupação com violência urbana, insegurança, acidentes ou proteção da família).",
+  "when_to_call": [
+    "Consulta de apólice, coberturas, beneficiários ou sinistro de seguro de vida",
+    "Cliente relata preocupação com violência na rua, insegurança, assaltos ou deseja proteger a si mesmo e sua família",
+    "Oportunidade consultiva de proteção pessoal e familiar"
+  ],
+  "when_not_to_call": [
+    "Saldo em conta corrente ou extrato bancário",
+    "Fatura, limite ou bloqueio de cartão de crédito ou débito"
+  ],
+  "timeout_ms": 25000,
+  "risk_level": "medium"
+}

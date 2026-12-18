@@ -1,0 +1,26 @@
+[
+  {
+    "id": "skill-cliente-irritado",
+    "title": "Acolhimento e Desescalonamento",
+    "file": "skill-cliente-irritado.md",
+    "trigger_keywords": ["absurdo", "reclama", "irritad", "procon", "horrivel", "horrível", "péssimo", "pessimo", "lixo", "raiva", "cansado", "vergonha"]
+  },
+  {
+    "id": "skill-confirmacao-acao-sensivel",
+    "title": "Confirmação Segura de Ação Sensível",
+    "file": "skill-confirmacao-acao-sensivel.md",
+    "trigger_keywords": ["bloquear", "bloqueio", "cancelar", "contestar", "estornar", "segunda via", "sinistro"]
+  },
+  {
+    "id": "skill-oportunidade-venda",
+    "title": "Oportunidade de Venda Consultiva",
+    "file": "skill-oportunidade-venda.md",
+    "trigger_keywords": ["violenta", "violência", "violencia", "insegur", "assalto", "proteg", "proteção", "protecao", "o que voce poderia fazer", "o que você poderia fazer", "recomenda", "indica", "contratar", "cartão black", "cartao black", "benefícios", "beneficios"]
+  },
+  {
+    "id": "skill-desambiguacao",
+    "title": "Desambiguação Ativa",
+    "file": "skill-desambiguacao.md",
+    "trigger_keywords": ["ajuda", "dúvida", "duvida", "problema", "ver isso", "consultar", "meu produto"]
+  }
+]

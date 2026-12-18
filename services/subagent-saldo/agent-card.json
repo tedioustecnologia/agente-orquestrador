@@ -1,0 +1,19 @@
+{
+  "agent_id": "subagent-saldo",
+  "name": "Especialista em Saldo e Extrato",
+  "domain": "Conta Corrente, Saldo e Extrato",
+  "endpoint": "http://subagent-saldo:3001",
+  "description": "Responde consultas sobre saldo disponível em conta corrente, saldo bloqueado, extrato recente, lançamentos futuros e movimentações Pix/TED.",
+  "when_to_call": [
+    "Consulta de saldo em conta corrente",
+    "Extrato bancário e últimos lançamentos",
+    "Lançamentos futuros ou saldo bloqueado",
+    "Verificação de Pix ou TED recebidos/enviados"
+  ],
+  "when_not_to_call": [
+    "Fatura, limite, bloqueio ou contestação de cartão de crédito ou débito",
+    "Apólice, cobertura, beneficiários ou sinistro de seguro de vida"
+  ],
+  "timeout_ms": 25000,
+  "risk_level": "low"
+}

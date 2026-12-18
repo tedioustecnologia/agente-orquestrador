@@ -1,0 +1,17 @@
+{
+  "agent_id": "subagent-informacional",
+  "name": "Especialista Informacional de Produtos",
+  "domain": "Informações Gerais de Produtos e Benefícios",
+  "endpoint": "http://subagent-informacional:3004",
+  "description": "Responde dúvidas gerais e institucionais sobre produtos do banco que não dependem de dados pessoais do cliente, além de apresentar produtos que o cliente ainda não possui (como Cartão Black, Seguro de Vida, Cartão Platinum e Conta Corrente) com abordagem consultiva de venda.",
+  "when_to_call": [
+    "Dúvidas gerais sobre benefícios, anuidade ou requisitos de produtos como Cartão Black, Platinum ou Seguro de Vida",
+    "Apresentação comercial de um produto que o cliente perguntou mas ainda não possui na carteira",
+    "Comparação de benefícios entre produtos do banco"
+  ],
+  "when_not_to_call": [
+    "Consulta de saldo pessoal, extrato ou fatura pessoal de produtos que o cliente já possui"
+  ],
+  "timeout_ms": 25000,
+  "risk_level": "low"
+}

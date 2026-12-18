@@ -1,0 +1,6 @@
+schema: spec-driven
+context: |
+  Projeto: Agente Orquestrador (PoC Multiagente em Docker).
+  Stack: Node.js 22 (TypeScript / Fastify), Angular (Standalone), Redis, Qdrant, Ollama local em Docker.
+  Regra de nomenclatura: usar exclusivamente "Agente Orquestrador" (nunca usar siglas legadas ou nomes de frameworks terceiros no domínio).
+  Arquitetura: Orquestrador agnóstico que não resolve domínios sozinho; usa memória de curto prazo (Redis), guardrails (entrada/delegação/saída), instanciação efêmera de skills por rodada, descoberta vetorial de subagentes (Qdrant) e Modelo de Decisão (Judge via Ollama) ancorado na pergunta original do cliente.
